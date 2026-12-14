@@ -373,22 +373,47 @@
     function isValidBrandAssetUri(uri) {
       if (typeof uri !== 'string') return false;
       const trimmed = normalizeGitHubRawUrl(uri);
-      if (!trimmed) return false;
-      if (/^(javascript|vbscript):/i.test(trimmed)) return false;
-      if (/^[a-zA-Z]:\\/.test(trimmed)) return false;
-      if (/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\r\n]+$/i.test(trimmed)) {
-        return true;
+      if (!trimmed || /^(javascript|vbscript|data):/i.test(trimmed)) return false;
+      try {
+        const parsed = new URL(trimmed, document.baseURI);
+        if (parsed.protocol !== 'https:' && parsed.origin !== window.location.origin) return false;
+        const isTrustedGitHubAsset =
+          parsed.protocol === 'https:' &&
+          parsed.hostname === 'raw.githubusercontent.com' &&
+          parsed.pathname.startsWith('/MrSpectre1/netguard/') &&
+          /\.(png|jpe?g|webp|gif)$/i.test(parsed.pathname);
+        const isLocalRasterAsset =
+          parsed.origin === window.location.origin &&
+          /\.(png|jpe?g|webp|gif)$/i.test(parsed.pathname);
+        return isTrustedGitHubAsset || isLocalRasterAsset;
+      } catch {
+        return false;
       }
-      if (/^https:\/\//i.test(trimmed)) {
-        return true;
-      }
-      return /^\.?\/?[a-zA-Z0-9_./-]+(\?[a-zA-Z0-9_=&-]+)?$/.test(trimmed);
     }
 
-    function isValidExternalUrl(url) {
-      if (typeof url !== 'string') return false;
-      const trimmed = url.trim();
-      return /^https:\/\//i.test(trimmed);
+    const ALLOWED_RESOURCE_HOSTS = new Set([
+      'academyflorida.com',
+      'api.pageplace.de',
+      'd2ds8yldqp7gxv.cloudfront.net',
+      'leanpub.com',
+      'niccs.cisa.gov',
+      'www-comptia-org.translate.goog',
+      'www.comptia.org',
+      'www.professormesser.com',
+      'www.stationx.net',
+      'www.youtube.com'
+    ]);
+
+    function isValidExternalUrl(value) {
+      if (typeof value !== 'string' || value.length > 2048) return false;
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' &&
+          !parsed.username && !parsed.password &&
+          ALLOWED_RESOURCE_HOSTS.has(parsed.hostname.toLowerCase());
+      } catch {
+        return false;
+      }
     }
 
     function escapeAttr(val) {
@@ -406,7 +431,7 @@
 
       if (mode === 'watermark') {
         if (hasCustom) {
-          return `<img src="${escapeAttr(customUri)}" alt="Spectre" class="w-full h-full object-contain select-none" onerror="this.style.display='none'" />`;
+          return `<img src="${escapeAttr(customUri)}" alt="Spectre" class="w-full h-full object-contain select-none" data-hide-on-error="true" />`;
         }
         return `
           <div class="w-full h-full flex flex-col items-center justify-center border border-steel-300/40 bg-obsidian-900/40 select-none">
@@ -418,13 +443,13 @@
 
       if (mode === 'modal') {
         if (hasCustom) {
-          return `<img src="${escapeAttr(customUri)}" alt="Spectre" class="w-5 h-5 object-contain" onerror="this.style.display='none'" />`;
+          return `<img src="${escapeAttr(customUri)}" alt="Spectre" class="w-5 h-5 object-contain" data-hide-on-error="true" />`;
         }
         return `<span class="font-mono text-[11px] font-bold tracking-wider text-steel-200 leading-none">SP</span>`;
       }
 
       if (hasCustom) {
-        return `<img src="${escapeAttr(customUri)}" alt="Spectre" class="w-7 h-7 object-contain" onerror="this.style.display='none'" />`;
+        return `<img src="${escapeAttr(customUri)}" alt="Spectre" class="w-7 h-7 object-contain" data-hide-on-error="true" />`;
       }
       return `<span class="font-mono text-xs font-bold tracking-wider text-steel-200 leading-none">SP</span>`;
     }
@@ -432,7 +457,7 @@
     function renderOswaldoSlot() {
       const customUri = normalizeGitHubRawUrl(BRAND_ASSETS.oswaldoLogoUrl);
       if (isValidBrandAssetUri(customUri)) {
-        return `<img src="${escapeAttr(customUri)}" alt="Oswaldo Borja" class="w-6 h-6 object-contain bg-obsidian-950 p-0.5 border border-obsidian-600 shrink-0" onerror="this.style.display='none'" />`;
+        return `<img src="${escapeAttr(customUri)}" alt="Oswaldo Borja" class="w-6 h-6 object-contain bg-obsidian-950 p-0.5 border border-obsidian-600 shrink-0" data-hide-on-error="true" />`;
       }
       return `
         <span class="w-6 h-6 flex items-center justify-center border border-obsidian-600 bg-obsidian-950 font-mono text-[11px] font-bold tracking-wider text-steel-200 shrink-0">
@@ -470,7 +495,6 @@
       ALLOWED_SCREENS: Object.freeze(['home', 'study_hub', 'study_detail', 'aplus', 'module_detail', 'exam', 'results', 'review']),
       ALLOWED_FILTERS: Object.freeze(['all', 'correct', 'incorrect']),
       ALLOWED_EXAMS: Object.freeze(['core1', 'core2', 'network', 'security', 'cysa', 'pentest', 'server', 'data', 'linux']),
-      SESSION_SALT: 'NG-COMPTIA-INTEGRITY-v2026',
 
       escapeHtml(value) {
         const str = String(value ?? '');
@@ -484,21 +508,6 @@
 
       createSafeDict() {
         return Object.create(null);
-      },
-
-      computeSessionDigest(payloadObj) {
-        const canonical = JSON.stringify(payloadObj);
-        let h1 = 0x811c9dc5;
-        let h2 = 0x01000193;
-        const input = `${this.SESSION_SALT}|${canonical}`;
-        for (let i = 0; i < input.length; i++) {
-          const code = input.charCodeAt(i);
-          h1 ^= code;
-          h1 = Math.imul(h1, 0x01000193);
-          h2 ^= (code + i) & 0xff;
-          h2 = Math.imul(h2, 0x85ebca6b);
-        }
-        return `${(h1 >>> 0).toString(16).padStart(8, '0')}-${(h2 >>> 0).toString(16).padStart(8, '0')}`;
       },
 
       validateAnswerPayload(q, ans) {
@@ -2348,7 +2357,6 @@
       timerInterval: null,
       graceTimeout: null,
       entranceGraceTimeout: null,
-      integrityDigest: '',
       attemptStats: null
     };
 
@@ -2370,15 +2378,6 @@
       state.selectedStudyExamId = examId;
       state.screen = 'study_detail';
       render();
-    }
-
-    function sealSessionIntegrity() {
-      state.integrityDigest = SecurityCore.computeSessionDigest({
-        examId: state.activeExamId,
-        questionIds: state.questions.map(q => q.id),
-        answers: state.answers,
-        currentIndex: state.currentIndex
-      });
     }
 
     function isQuestionRegistered(q, ans) {
@@ -2536,10 +2535,15 @@
       if (eBanner) eBanner.textContent = t.entranceBanner;
       if (eLangLabel) eLangLabel.textContent = t.langLabel;
       if (eLangSelect) {
-        eLangSelect.innerHTML = SecurityCore.ALLOWED_LANGS.map((code) => {
-          const selected = code === state.lang ? 'selected' : '';
-          return `<option value="${SecurityCore.escapeHtml(code)}" ${selected}>${SecurityCore.escapeHtml(t.langNames[code])}</option>`;
-        }).join('');
+        const options = document.createDocumentFragment();
+        SecurityCore.ALLOWED_LANGS.forEach((code) => {
+          const option = document.createElement('option');
+          option.value = code;
+          option.textContent = t.langNames[code];
+          option.selected = code === state.lang;
+          options.appendChild(option);
+        });
+        eLangSelect.replaceChildren(options);
       }
       if (eTitle) eTitle.textContent = t.entranceTitle;
       if (eLead) eLead.textContent = t.entranceLead;
@@ -2670,7 +2674,6 @@
         state.reviewFilter = 'all';
         state.attemptStats = null;
         state.screen = 'exam';
-        sealSessionIntegrity();
         render();
         startCountdownTimer();
       }, 1000);
@@ -2698,7 +2701,6 @@
       closeFinishConfirm();
       const spec = EXAM_SPECS[state.activeExamId];
       if (!spec) return;
-      sealSessionIntegrity();
       state.attemptStats = evaluateAttempt(spec, state.questions, state.answers, state.lang);
       state.reviewFilter = 'all';
       state.screen = 'results';
@@ -2709,7 +2711,6 @@
       if (state.screen !== 'exam') return;
       if (state.currentIndex < state.questions.length - 1) {
         state.currentIndex += 1;
-        sealSessionIntegrity();
         render();
       } else {
         finalizeExam();
@@ -2729,7 +2730,6 @@
       state.questions = [];
       state.currentIndex = 0;
       state.answers = SecurityCore.createSafeDict();
-      state.integrityDigest = '';
       state.attemptStats = null;
       render();
     }
@@ -2749,7 +2749,7 @@
             <div class="flex items-center gap-3 min-w-0">
               <button
                 type="button"
-                onclick="returnToHome()"
+                data-action="return-home"
                 class="flex items-center gap-3 text-left cursor-pointer group focus:outline-none min-w-0"
               >
                 <span class="w-10 h-10 flex items-center justify-center shrink-0 border border-obsidian-700 bg-black p-1">
@@ -2773,7 +2773,7 @@
                 </label>
                 <select
                   id="topbar-lang-select"
-                  onchange="setLanguage(this.value)"
+                  data-action="set-language"
                   class="w-32 bg-obsidian-950 font-mono text-xs text-steel-200 focus:outline-none cursor-pointer shrink-0"
                 >
                   ${SecurityCore.ALLOWED_LANGS.map((code) => {
@@ -2847,7 +2847,7 @@
                 </div>
                 <button
                   type="button"
-                  onclick="openStudyHub()"
+                  data-action="open-study-hub"
                   class="w-full border border-steel-200 bg-steel-200 hover:bg-white px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
                 >
                   ${SecurityCore.escapeHtml(t.studyCardBtn)}
@@ -2867,7 +2867,7 @@
                 </div>
                 <button
                   type="button"
-                  onclick="state.screen='aplus'; render();"
+                  data-action="open-aplus"
                   class="w-full border border-steel-200 bg-steel-200 hover:bg-white px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
                 >
                   A+
@@ -2893,7 +2893,7 @@
                     </div>
                     <button
                       type="button"
-                      onclick="openModuleSubpage('${SecurityCore.escapeHtml(spec.id)}')"
+                      data-action="open-module" data-exam-id="${escapeAttr(spec.id)}"
                       class="w-full border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[#f8fafc] cursor-pointer transition-colors"
                     >
                       ${SecurityCore.escapeHtml(spec.track)}
@@ -2961,7 +2961,7 @@
             </div>
             <button
               type="button"
-              onclick="returnToHome()"
+              data-action="return-home"
               class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2 font-mono text-xs uppercase tracking-wider text-steel-200 cursor-pointer transition-colors"
             >
               ${SecurityCore.escapeHtml(t.backHomeBtn)}
@@ -2987,7 +2987,7 @@
                   </div>
                   <button
                     type="button"
-                    onclick="openStudyDetail('${SecurityCore.escapeHtml(examId)}')"
+                    data-action="open-study-detail" data-exam-id="${escapeAttr(examId)}"
                     class="w-full border border-steel-200 bg-steel-200 hover:bg-white px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
                   >
                     ${SecurityCore.escapeHtml(localizedBtn)}
@@ -3023,14 +3023,14 @@
             <div class="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onclick="openStudyHub()"
+                data-action="open-study-hub"
                 class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2 font-mono text-xs uppercase tracking-wider text-steel-200 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(t.studyBackHubBtn)}
               </button>
               <button
                 type="button"
-                onclick="returnToHome()"
+                data-action="return-home"
                 class="border border-obsidian-700 bg-obsidian-950 hover:bg-obsidian-850 px-4 py-2 font-mono text-xs uppercase tracking-wider text-steel-300 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(t.backHomeBtn)}
@@ -3090,7 +3090,7 @@
             </div>
             <button
               type="button"
-              onclick="returnToHome()"
+              data-action="return-home"
               class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2 font-mono text-xs uppercase tracking-wider text-steel-200 cursor-pointer transition-colors"
             >
               ${SecurityCore.escapeHtml(t.backHomeBtn)}
@@ -3110,7 +3110,7 @@
               <div class="space-y-2.5">
                 <button
                   type="button"
-                  onclick="openTermsModal('core1')"
+                  data-action="open-terms" data-exam-id="core1"
                   class="w-full border border-steel-200 bg-steel-200 hover:bg-white px-4 py-3 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
                 >
                   ${SecurityCore.escapeHtml(t.startCore1(c1.code))}
@@ -3131,7 +3131,7 @@
               <div class="space-y-2.5">
                 <button
                   type="button"
-                  onclick="openTermsModal('core2')"
+                  data-action="open-terms" data-exam-id="core2"
                   class="w-full border border-steel-200 bg-steel-200 hover:bg-white px-4 py-3 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
                 >
                   ${SecurityCore.escapeHtml(t.startCore2(c2.code))}
@@ -3162,7 +3162,7 @@
             </div>
             <button
               type="button"
-              onclick="returnToHome()"
+              data-action="return-home"
               class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2 font-mono text-xs uppercase tracking-wider text-steel-200 cursor-pointer transition-colors"
             >
               ${SecurityCore.escapeHtml(t.backHomeBtn)}
@@ -3179,7 +3179,7 @@
 
             <button
               type="button"
-              onclick="openTermsModal('${SecurityCore.escapeHtml(spec.id)}')"
+              data-action="open-terms" data-exam-id="${escapeAttr(spec.id)}"
               class="w-full border border-steel-200 bg-steel-200 hover:bg-white px-4 py-3 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
             >
               ${SecurityCore.escapeHtml(t.moduleStartBtn(spec.track, spec.code))}
@@ -3196,7 +3196,6 @@
       const q = rawQ ? materializeQuestion(rawQ, state.lang) : null;
       if (!q || !SecurityCore.validateAnswerPayload(q, optIdx)) return;
       state.answers[qId] = optIdx;
-      sealSessionIntegrity();
       render();
     }
 
@@ -3213,14 +3212,14 @@
       }
       if (!SecurityCore.validateAnswerPayload(q, current)) return;
       state.answers[qId] = current;
-      sealSessionIntegrity();
       render();
     }
 
     function assignTokenToSlot(qId, slotIdx, tokenIdx) {
       const rawQ = state.questions.find(item => item.id === qId);
       const q = rawQ ? materializeQuestion(rawQ, state.lang) : null;
-      if (!q) return;
+      if (!q || q.type !== 'dnd' || !Number.isInteger(slotIdx) || !Number.isInteger(tokenIdx) ||
+          slotIdx < 0 || slotIdx >= q.slots.length || tokenIdx < 0 || tokenIdx >= q.tokens.length) return;
       const current = Array.isArray(state.answers[qId])
         ? state.answers[qId].slice()
         : q.slots.map(() => null);
@@ -3233,41 +3232,41 @@
       current[slotIdx] = tokenIdx;
       if (!SecurityCore.validateAnswerPayload(q, current)) return;
       state.answers[qId] = current;
-      sealSessionIntegrity();
       render();
     }
 
     function clearSlot(qId, slotIdx) {
       const rawQ = state.questions.find(item => item.id === qId);
       const q = rawQ ? materializeQuestion(rawQ, state.lang) : null;
-      if (!q) return;
+      if (!q || q.type !== 'dnd' || !Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= q.slots.length) return;
       const current = Array.isArray(state.answers[qId])
         ? state.answers[qId].slice()
         : q.slots.map(() => null);
       current[slotIdx] = null;
       state.answers[qId] = current;
-      sealSessionIntegrity();
       render();
     }
 
     function handleTokenDragStart(event, tokenIdx) {
+      if (!event.dataTransfer || !Number.isInteger(tokenIdx) || tokenIdx < 0) return;
       event.dataTransfer.setData('text/plain', String(tokenIdx));
       event.dataTransfer.effectAllowed = 'move';
     }
 
-    function handleSlotDragOver(event) {
+    function handleSlotDragOver(event, slotElement) {
       event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-      event.currentTarget.classList.add('drag-over-slot');
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      if (slotElement) slotElement.classList.add('drag-over-slot');
     }
 
-    function handleSlotDragLeave(event) {
-      event.currentTarget.classList.remove('drag-over-slot');
+    function handleSlotDragLeave(event, slotElement) {
+      if (slotElement) slotElement.classList.remove('drag-over-slot');
     }
 
-    function handleSlotDrop(event, qId, slotIdx) {
+    function handleSlotDrop(event, qId, slotIdx, slotElement) {
       event.preventDefault();
-      event.currentTarget.classList.remove('drag-over-slot');
+      if (slotElement) slotElement.classList.remove('drag-over-slot');
+      if (!event.dataTransfer) return;
       const tokenIdx = Number(event.dataTransfer.getData('text/plain'));
       if (Number.isInteger(tokenIdx) && tokenIdx >= 0) {
         assignTokenToSlot(qId, slotIdx, tokenIdx);
@@ -3297,7 +3296,7 @@
               return `
                 <button
                   type="button"
-                  onclick="selectSingleOption('${SecurityCore.escapeHtml(q.id)}', ${idx})"
+                  data-action="select-single" data-question-id="${escapeAttr(q.id)}" data-option-index="${idx}"
                   class="w-full text-left border p-3.5 sm:p-4 flex items-start gap-3.5 cursor-pointer transition-colors ${
                     selected
                       ? 'border-steel-200 bg-obsidian-800 text-[#f8fafc]'
@@ -3323,7 +3322,7 @@
               return `
                 <button
                   type="button"
-                  onclick="toggleMultiOption('${SecurityCore.escapeHtml(q.id)}', ${idx})"
+                  data-action="toggle-multi" data-question-id="${escapeAttr(q.id)}" data-option-index="${idx}"
                   class="w-full text-left border p-3.5 sm:p-4 flex items-start gap-3.5 cursor-pointer transition-colors ${
                     selected
                       ? 'border-steel-200 bg-obsidian-800 text-[#f8fafc]'
@@ -3357,7 +3356,7 @@
                   return `
                     <div
                       draggable="${!isUsed}"
-                      ondragstart="handleTokenDragStart(event, ${tIdx})"
+                      data-action="drag-token" data-token-index="${tIdx}"
                       class="border p-3 text-xs sm:text-sm flex items-center justify-between gap-2 ${
                         isUsed
                           ? 'border-obsidian-800 bg-obsidian-900/40 text-steel-400 opacity-50'
@@ -3384,9 +3383,8 @@
                     : null;
                   return `
                     <div
-                      ondragover="handleSlotDragOver(event)"
-                      ondragleave="handleSlotDragLeave(event)"
-                      ondrop="handleSlotDrop(event, '${SecurityCore.escapeHtml(q.id)}', ${sIdx})"
+                      data-drag-slot="true" data-drop-slot="true"
+                      data-question-id="${escapeAttr(q.id)}" data-slot-index="${sIdx}"
                       class="border border-dashed border-obsidian-600 bg-obsidian-900/70 p-3 space-y-2 transition-colors"
                     >
                       <div class="font-mono text-xs font-semibold text-steel-200">${SecurityCore.escapeHtml(slotLabel)}</div>
@@ -3397,7 +3395,7 @@
                               <span>${SecurityCore.escapeHtml(assignedText)}</span>
                               <button
                                 type="button"
-                                onclick="clearSlot('${SecurityCore.escapeHtml(q.id)}', ${sIdx})"
+                                data-action="clear-slot" data-question-id="${escapeAttr(q.id)}" data-slot-index="${sIdx}"
                                 class="font-mono text-[11px] uppercase px-2 py-0.5 border border-obsidian-600 hover:border-steel-200 text-steel-300 cursor-pointer"
                               >
                                 ${SecurityCore.escapeHtml(t.dndRemoveBtn)}
@@ -3408,7 +3406,7 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-steel-400">
                               <span>${SecurityCore.escapeHtml(t.dndDropPrompt)}</span>
                               <select
-                                onchange="if(this.value !== '') assignTokenToSlot('${SecurityCore.escapeHtml(q.id)}', ${sIdx}, Number(this.value))"
+                                data-action="assign-token" data-question-id="${escapeAttr(q.id)}" data-slot-index="${sIdx}"
                                 class="border border-obsidian-700 bg-obsidian-950 px-2 py-1 font-mono text-xs text-steel-200"
                               >
                                 <option value="">${SecurityCore.escapeHtml(t.dndSelectPlaceholder)}</option>
@@ -3474,7 +3472,7 @@
 
               <button
                 type="button"
-                onclick="openFinishConfirm()"
+                data-action="open-finish-confirm"
                 class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-steel-200 cursor-pointer transition-colors shrink-0"
               >
                 ${SecurityCore.escapeHtml(t.finishBtn)}
@@ -3509,7 +3507,7 @@
               </span>
               <button
                 type="button"
-                onclick="advanceNextQuestion()"
+                data-action="advance-question"
                 class="border border-steel-200 bg-steel-200 hover:bg-white px-6 py-2.5 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(isLastQuestion ? t.finishExamBtn : t.nextBtn)}
@@ -3562,14 +3560,14 @@
             <div class="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onclick="returnToHome()"
+                data-action="return-home"
                 class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-steel-200 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(t.backHomeBtn)}
               </button>
               <button
                 type="button"
-                onclick="state.screen='review'; state.reviewFilter='all'; render();"
+                data-action="open-review"
                 class="border border-steel-200 bg-steel-200 hover:bg-white px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(t.reviewBtn)}
@@ -3656,14 +3654,14 @@
             <div class="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onclick="returnToHome()"
+                data-action="return-home"
                 class="border border-obsidian-600 bg-obsidian-850 hover:bg-obsidian-800 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-steel-200 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(t.backHomeBtn)}
               </button>
               <button
                 type="button"
-                onclick="state.screen='results'; render();"
+                data-action="open-results"
                 class="border border-steel-200 bg-steel-200 hover:bg-white px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider text-obsidian-950 cursor-pointer transition-colors"
               >
                 ${SecurityCore.escapeHtml(t.viewResultsBtn)}
@@ -3677,7 +3675,7 @@
               return `
                 <button
                   type="button"
-                  onclick="setReviewFilter('${SecurityCore.escapeHtml(f.key)}')"
+                  data-action="set-review-filter" data-filter="${escapeAttr(f.key)}"
                   class="border px-3.5 py-2 font-mono text-xs uppercase tracking-wider cursor-pointer transition-colors ${
                     active
                       ? 'border-steel-200 bg-steel-200 text-obsidian-950 font-bold'
@@ -3805,7 +3803,99 @@
       }
     }
 
+    function setupDelegatedAppEvents(root) {
+      if (!root || root.dataset.eventsReady === 'true') return;
+      root.dataset.eventsReady = 'true';
+
+      const getActionElement = (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return null;
+        const element = target.closest('[data-action]');
+        return element && root.contains(element) ? element : null;
+      };
+      const readNonNegativeInteger = (value) => {
+        if (typeof value !== 'string' || !/^\d+$/.test(value)) return -1;
+        const number = Number(value);
+        return Number.isSafeInteger(number) ? number : -1;
+      };
+
+      root.addEventListener('click', (event) => {
+        const element = getActionElement(event);
+        if (!element) return;
+        const action = element.dataset.action;
+        const qId = element.dataset.questionId || '';
+        const examId = element.dataset.examId || '';
+        const optionIndex = readNonNegativeInteger(element.dataset.optionIndex || '');
+        const slotIndex = readNonNegativeInteger(element.dataset.slotIndex || '');
+
+        switch (action) {
+          case 'return-home': returnToHome(); break;
+          case 'open-study-hub': openStudyHub(); break;
+          case 'open-aplus': state.screen = 'aplus'; render(); break;
+          case 'open-module': openModuleSubpage(examId); break;
+          case 'open-study-detail': openStudyDetail(examId); break;
+          case 'open-terms': openTermsModal(examId); break;
+          case 'select-single': if (optionIndex >= 0) selectSingleOption(qId, optionIndex); break;
+          case 'toggle-multi': if (optionIndex >= 0) toggleMultiOption(qId, optionIndex); break;
+          case 'clear-slot': if (slotIndex >= 0) clearSlot(qId, slotIndex); break;
+          case 'open-finish-confirm': openFinishConfirm(); break;
+          case 'advance-question': advanceNextQuestion(); break;
+          case 'open-review': state.screen = 'review'; state.reviewFilter = 'all'; render(); break;
+          case 'open-results': state.screen = 'results'; render(); break;
+          case 'set-review-filter': setReviewFilter(element.dataset.filter || ''); break;
+          default: break;
+        }
+      });
+
+      root.addEventListener('change', (event) => {
+        const element = getActionElement(event);
+        if (!element) return;
+        if (element.dataset.action === 'set-language') {
+          setLanguage(element.value);
+        } else if (element.dataset.action === 'assign-token' && element.value !== '') {
+          const slotIndex = readNonNegativeInteger(element.dataset.slotIndex || '');
+          const tokenIndex = readNonNegativeInteger(element.value);
+          if (slotIndex >= 0 && tokenIndex >= 0) {
+            assignTokenToSlot(element.dataset.questionId || '', slotIndex, tokenIndex);
+          }
+        }
+      });
+
+      root.addEventListener('dragstart', (event) => {
+        const element = getActionElement(event);
+        if (element && element.dataset.action === 'drag-token') {
+          const tokenIndex = readNonNegativeInteger(element.dataset.tokenIndex || '');
+          if (tokenIndex >= 0) handleTokenDragStart(event, tokenIndex);
+        }
+      });
+      root.addEventListener('dragover', (event) => {
+        const target = event.target instanceof Element ? event.target.closest('[data-drag-slot="true"]') : null;
+        if (target && root.contains(target)) handleSlotDragOver(event, target);
+      });
+      root.addEventListener('dragleave', (event) => {
+        const target = event.target instanceof Element ? event.target.closest('[data-drag-slot="true"]') : null;
+        if (target && root.contains(target)) handleSlotDragLeave(event, target);
+      });
+      root.addEventListener('drop', (event) => {
+        const target = event.target instanceof Element ? event.target.closest('[data-drop-slot="true"]') : null;
+        if (!target || !root.contains(target)) return;
+        const slotIndex = readNonNegativeInteger(target.dataset.slotIndex || '');
+        if (slotIndex >= 0) {
+          handleSlotDrop(event, target.dataset.questionId || '', slotIndex, target);
+        }
+      });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+      const appRoot = document.getElementById('app');
+      setupDelegatedAppEvents(appRoot);
+      document.addEventListener('error', (event) => {
+        const target = event.target;
+        if (target instanceof HTMLImageElement && target.dataset.hideOnError === 'true') {
+          target.hidden = true;
+        }
+      }, true);
+
       const watermarkContainer = document.getElementById('watermark-spectre-container');
       const entranceLogoContainer = document.getElementById('entrance-spectre-logo');
       if (watermarkContainer) watermarkContainer.innerHTML = renderSpectreSlot('watermark');
